@@ -3,6 +3,8 @@ import datetime
 import getpass
 import operator
 import os
+import random
+import re
 import shlex
 import shutil
 import subprocess
@@ -12,7 +14,20 @@ import sys
 da = "Successfully ended system"
 versi = "A-OS V3.1"
 PARTITION_ROOT = os.path.abspath(os.getcwd())
-ACTIVE_PARTITION = "main"
+ACTIVE_PARTITION = "a-os"
+try:
+    DEFAULT_USER = getpass.getuser()
+except (KeyError, OSError):
+    DEFAULT_USER = os.environ.get("USER") or os.environ.get("USERNAME") or "user"
+if not re.match(r"^[A-Za-z0-9_-]+$", DEFAULT_USER):
+    DEFAULT_USER = "user"
+ACTIVE_USER = DEFAULT_USER
+
+
+def user_home(username):
+    if username == DEFAULT_USER:
+        return PARTITION_ROOT
+    return os.path.join(PARTITION_ROOT, ".aos_users", username)
 
 
 def path(value):
@@ -175,6 +190,7 @@ def open_layout():
         ("date", "Show the computer's clock"),
         ("pyrun / edit", "Write and run Python programs"),
         ("computer", "Show computer information"),
+        ("snake", "Play the Snake game"),
     ]
 
     def set_breadcrumbs():
@@ -295,6 +311,123 @@ def open_layout():
     window.mainloop()
 
 
+def read_snake_move():
+    prompt = "Move (arrow keys or W/A/S/D, Q to quit): "
+    if not sys.stdin.isatty():
+        try:
+            return input(prompt).strip().lower()
+        except EOFError:
+            return None
+
+    print(prompt, end="", flush=True)
+    if os.name == "nt":
+        import msvcrt
+
+        key = msvcrt.getch()
+        if key in (b"\\x00", b"\\xe0"):
+            arrow = msvcrt.getch()
+            key = {b"H": b"w", b"K": b"a", b"P": b"s", b"M": b"d"}.get(arrow, b"")
+        try:
+            move = key.decode("ascii").lower()
+        except UnicodeDecodeError:
+            move = ""
+        print()
+        return move
+
+    import select
+    import termios
+    import tty
+
+    file_descriptor = sys.stdin.fileno()
+    previous_settings = termios.tcgetattr(file_descriptor)
+    try:
+        tty.setraw(file_descriptor)
+        key = sys.stdin.read(1)
+        if key == "\\x1b" and select.select([sys.stdin], [], [], 0.05)[0]:
+            sequence = sys.stdin.read(2)
+            key = {"[A": "w", "[D": "a", "[B": "s", "[C": "d"}.get(sequence, "")
+    finally:
+        termios.tcsetattr(file_descriptor, termios.TCSADRAIN, previous_settings)
+    print()
+    return key.lower()
+
+
+def play_snake():
+    """Play Snake using arrow keys or W/A/S/D, or Q to quit."""
+    width = 20
+    height = 10
+    snake = [(width // 2, height // 2), (width // 2 - 1, height // 2), (width // 2 - 2, height // 2)]
+    directions = {
+        "w": (0, -1),
+        "a": (-1, 0),
+        "s": (0, 1),
+        "d": (1, 0),
+    }
+    direction = (1, 0)
+    score = 0
+
+    def place_food():
+        empty = [
+            (x, y)
+            for y in range(height)
+            for x in range(width)
+            if (x, y) not in snake
+        ]
+        return random.choice(empty) if empty else None
+
+    food = place_food()
+    print("Snake: use W/A/S/D then Enter to move, or Q to quit.")
+
+    while True:
+        print("Score: {}".format(score))
+        for y in range(height):
+            row = []
+            for x in range(width):
+                point = (x, y)
+                if point == snake[0]:
+                    row.append("O")
+                elif point in snake:
+                    row.append("o")
+                elif point == food:
+                    row.append("*")
+                else:
+                    row.append(".")
+            print("".join(row))
+
+        move = read_snake_move()
+        if move is None:
+            print("Game ended. Final score: {}".format(score))
+            return
+        if move == "q":
+            print("Game ended. Final score: {}".format(score))
+            return
+        if move not in directions:
+            print("Choose W, A, S, D, or Q.")
+            continue
+
+        next_direction = directions[move]
+        if next_direction == (-direction[0], -direction[1]):
+            print("The snake cannot turn back on itself.")
+            continue
+        direction = next_direction
+        head = (snake[0][0] + direction[0], snake[0][1] + direction[1])
+        eating = head == food
+        if (head[0] < 0 or head[0] >= width or head[1] < 0 or head[1] >= height
+                or head in (snake if eating else snake[:-1])):
+            print("Game over! Final score: {}".format(score))
+            return
+
+        snake.insert(0, head)
+        if eating:
+            score += 1
+            food = place_food()
+            if food is None:
+                print("You win! Final score: {}".format(score))
+                return
+        else:
+            snake.pop()
+
+
 def browse_branch():
     """Browse files under the current folder and choose an action for a file."""
     while True:
@@ -349,6 +482,7 @@ def browse_branch():
 
 
 def run_builtin(command, args):
+    global ACTIVE_USER, ACTIVE_PARTITION
     if command == "pwd":
         print(os.getcwd())
     elif command == "cd":
@@ -426,30 +560,65 @@ def run_builtin(command, args):
     elif command == "echo":
         print(" ".join(args))
     elif command == "whoami":
-        try:
-            print(getpass.getuser())
-        except (KeyError, OSError):
-            print(os.environ.get("USER") or os.environ.get("USERNAME") or "unknown")
+        print(ACTIVE_USER)
+    elif command in ("user", "su"):
+        if command == "su":
+            if len(args) != 1:
+                raise ValueError("usage: su NAME")
+            action, username = "switch", args[0]
+        elif not args or args[0] == "list":
+            known_users = {DEFAULT_USER}
+            users_root = os.path.join(PARTITION_ROOT, ".aos_users")
+            try:
+                known_users.update(
+                    name for name in os.listdir(users_root)
+                    if os.path.isdir(os.path.join(users_root, name))
+                )
+            except OSError:
+                pass
+            print("Users:")
+            for username in sorted(known_users):
+                marker = " (active)" if username == ACTIVE_USER else ""
+                print("  {}{}".format(username, marker))
+        elif len(args) == 2 and args[0] in ("add", "switch"):
+            action, username = args
+            if not re.match(r"^[A-Za-z0-9_-]+$", username):
+                raise ValueError("user names may contain only letters, numbers, _ and -")
+            home = user_home(username)
+            if action == "add":
+                if os.path.exists(home):
+                    raise ValueError("user '{}' already exists".format(username))
+                os.makedirs(home)
+                print("Created user '{}' with home {}".format(username, home))
+            else:
+                if username != DEFAULT_USER and not os.path.isdir(home):
+                    raise ValueError("user '{}' does not exist; use user add {}".format(username, username))
+                os.chdir(home)
+                ACTIVE_USER = username
+                print("Switched to user '{}' (home: {})".format(username, home))
+        else:
+            raise ValueError("usage: user [list] | user add NAME | user switch NAME | su NAME")
     elif command == "branch":
         browse_branch()
+    elif command == "snake":
+        play_snake()
     elif command == "partition":
         if len(args) == 2 and args[0] == "add":
             name = args[1]
-            if name == "main" or name in (".", "..") or os.path.basename(name) != name:
-                raise ValueError("choose a simple partition name other than 'main'")
+            if name == "a-os" or name in (".", "..") or os.path.basename(name) != name:
+                raise ValueError("choose a simple partition name other than 'a-os'")
             partition_path = os.path.join(PARTITION_ROOT, ".aos_partitions", name)
             os.makedirs(partition_path, exist_ok=True)
             print("Partition '{}' is ready.".format(name))
         elif len(args) == 2 and args[0] == "switch":
             name = args[1]
-            if name == "main":
+            if name == "a-os":
                 partition_path = PARTITION_ROOT
             else:
                 partition_path = os.path.join(PARTITION_ROOT, ".aos_partitions", name)
             if not os.path.isdir(partition_path):
                 raise ValueError("partition '{}' does not exist; use partition add {}".format(name, name))
             os.chdir(partition_path)
-            global ACTIVE_PARTITION
             ACTIVE_PARTITION = name
             print("Switched to partition '{}' ({})".format(name, os.getcwd()))
         else:
@@ -460,8 +629,9 @@ def run_builtin(command, args):
         print("A-OS computer commands:")
         print("  ls, cd, pwd, mkdir, new, touch, cat, cp, mv, rm, tree, branch")
         print("  pyrun [file.py], edit [file.py], programs, computer, calc, date")
-        print("  partition add NAME, partition switch NAME")
-        print("  echo, clear, help, exit")
+        print("  user [list], user add NAME, user switch NAME, su NAME, whoami")
+        print("  partition add NAME, partition switch NAME (default: a-os)")
+        print("  snake, echo, clear, refresh, help, exit")
         print("Use quotes around file names or text that contains spaces.")
     elif command == "programs":
         print("Installed programs:")
@@ -470,11 +640,13 @@ def run_builtin(command, args):
         print("  tree          - explore folders")
         print("  date          - show the computer's clock")
         print("  computer      - show computer information")
-    elif command == "computer":
+        print("  snake         - play Snake (arrow keys or W/A/S/D, Q to quit)")
+    elif command in ("computer", "thiscomputer"):
         print("A-OS Computer")
         print("OS: {}".format(versi))
         print("Python: {}.{}.{}".format(*sys.version_info[:3]))
         print("Folder: {}".format(os.getcwd()))
+        print("User: {}".format(ACTIVE_USER))
         print("Partition: {}".format(ACTIVE_PARTITION))
         print("Programs: pyrun, calc, tree, date, branch")
     elif command == "tree":
@@ -489,6 +661,9 @@ def run_builtin(command, args):
         print(datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     elif command == "clear":
         print("\n" * 40)
+    elif command == "refresh":
+        script = os.path.abspath(__file__)
+        os.execv(sys.executable, [sys.executable, script] + sys.argv[1:])
     elif command == "exit":
         print(da)
         return False
@@ -506,7 +681,7 @@ def main():
 
     while True:
         try:
-            prompt_name = "a-os" if ACTIVE_PARTITION == "main" else ACTIVE_PARTITION
+            prompt_name = ACTIVE_USER if ACTIVE_PARTITION == "a-os" else ACTIVE_PARTITION
             line = input("root@{}: $ ".format(prompt_name))
         except EOFError:
             break
@@ -517,6 +692,7 @@ def main():
             args = shlex.split(line)
             if not args:
                 continue
+            args[0] = args[0].lower()
             if args[0] == "partiton":
                 args[0] = "partition"
             shell_syntax = any(symbol in line for symbol in ("|", ">", "<", ";", "&", "$", "`"))
