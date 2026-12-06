@@ -483,6 +483,17 @@ def browse_branch():
 
 def run_builtin(command, args):
     global ACTIVE_USER, ACTIVE_PARTITION
+    if command == "delete":
+        if not args:
+            try:
+                filename = input("Location of file to delete: ").strip()
+            except EOFError:
+                return True
+            if not filename:
+                print("No file location given.")
+                return True
+            args = [filename]
+        command = "rm"
     if command == "pwd":
         print(os.getcwd())
     elif command == "cd":
@@ -522,6 +533,19 @@ def run_builtin(command, args):
             if item.startswith("-"):
                 continue
             target = path(item)
+            absolute_target = os.path.abspath(target)
+            is_protected_name = os.path.basename(absolute_target).lower() in ("root", "main", "main.py")
+            is_aos_root = os.path.realpath(absolute_target) == os.path.realpath(PARTITION_ROOT)
+            if is_protected_name or is_aos_root:
+                try:
+                    confirmation = input(
+                        "This may delete '{}' . \n 1 Everything has consequences \n \n You might regret \n \n Do you still want to delete it?  \n Type yes to confirm: ".format(target)
+                    ).strip().lower()
+                except EOFError:
+                    confirmation = ""
+                if confirmation != "yes":
+                    print("Deletion cancelled: {} was not removed.".format(target))
+                    continue
             if os.path.isdir(target) and not os.path.islink(target):
                 if recursive:
                     shutil.rmtree(target)
