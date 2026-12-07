@@ -675,21 +675,41 @@ def run_builtin(command, args):
         print("Programs: pyrun, calc, tree, date, branch")
 
     elif command in ("oh my god", "omg"):
-    print("I know, the terminal can be difficult to use, to chear you up, here is a happy face:")
-        cyan = "\033[96m"
-        yellow = "\033[93m"
-        magenta = "\033[95m"
-        green = "\033[92m"
-        reset = "\033[0m"
-        print(cyan + "  +----------------------+" + reset)
-        print(cyan + "  |  " + yellow + " .-\"\"\"\"-. " + cyan + "        |" + reset)
-        print(cyan + "  | " + yellow + ".'  " + magenta + "^  ^" + yellow + "  '." + cyan + "      |" + reset)
-        print(cyan + "  |" + yellow + "   ( " + magenta + "o  o" + yellow + " )   " + cyan + "|" + reset)
-        print(cyan + "  |" + yellow + "  *" + magenta + "          " + yellow + "*  " + cyan + "|" + reset)
-        print(cyan + "  |" + yellow + "     " + green + "\\____/" + yellow + "     " + cyan + "|" + reset)
-        print(cyan + "  |   " + yellow + "\\            /" + cyan + "   |" + reset)
-        print(cyan + "  |    " + yellow + "'.        .'" + cyan + "    |" + reset)
-        print(cyan + "  +----------------------+" + reset)
+        print("I know, the terminal can be difficult to use, to chear you up, here is a happy face:")
+        rainbow = "🟥🟧🟨🟩🟦🟪🟥🟧🟨🟩🟦"
+        face_rows = [
+            ["🟨"] * 9,
+            ["🟨", "🟨", "⚫", "🟨", "🟨", "🟨", "⚫", "🟨", "🟨"],
+            ["🟨"] * 9,
+            ["🟨", "⚫", "🟨", "🟨", "🟨", "🟨", "🟨", "⚫", "🟨"],
+            ["🟨", "🟨", "⚫", "🟨", "🟨", "🟨", "⚫", "🟨", "🟨"],
+            ["🟨", "🟨", "🟨", "⚫", "🟨", "⚫", "🟨", "🟨", "🟨"],
+            ["🟨", "🟨", "🟨", "🟨", "⚫", "🟨", "🟨", "🟨", "🟨"],
+            ["🟨"] * 9,
+                ]
+        print("  " + rainbow)
+        for row in face_rows:
+            print("  🟦" + "".join(row) + "🟪")
+        print("  " + rainbow)
+
+    elif command == "whoareyou":
+        print("I am A-OS Terminal, made with Python. Here is my emoji terminal!")
+        terminal_rows = [
+            "        🟪🟪🟪🟪🟪🟪🟪🟪🟪🟪🟪🟪",
+            "        🟪⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛🟪",
+            "        🟪⬛🟩🟩🟩⬛🟦🟦🟦⬛⬛🟪",
+            "        🟪⬛🟩⬛⬛⬛🟨🟨🟨⬛⬛🟪",
+            "        🟪⬛🟩🟩🟩⬛🟥🟥⬛⬛⬛🟪",
+            "        🟪⬛⬛⬛🟩⬛🟦🟦🟦⬛⬛🟪",
+            "        🟪⬛🟩🟩🟩⬛🟨🟨🟨⬛⬛🟪",
+            "        🟪⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛🟪",
+            "        🟪🟪🟪🟪🟪🟪🟪🟪🟪🟪🟪🟪",
+
+        ]
+        for row in terminal_rows:
+            print(row)
+        print("        🟩🟦🟨🟥  🟩🟦🟨🟥  🟩🟦🟨🟥")
+
 
 
     elif command == "tree":
