@@ -673,6 +673,25 @@ def run_builtin(command, args):
         print("User: {}".format(ACTIVE_USER))
         print("Partition: {}".format(ACTIVE_PARTITION))
         print("Programs: pyrun, calc, tree, date, branch")
+
+    elif command in ("oh my god", "omg"):
+    print("I know, the terminal can be difficult to use, to chear you up, here is a happy face:")
+        cyan = "\033[96m"
+        yellow = "\033[93m"
+        magenta = "\033[95m"
+        green = "\033[92m"
+        reset = "\033[0m"
+        print(cyan + "  +----------------------+" + reset)
+        print(cyan + "  |  " + yellow + " .-\"\"\"\"-. " + cyan + "        |" + reset)
+        print(cyan + "  | " + yellow + ".'  " + magenta + "^  ^" + yellow + "  '." + cyan + "      |" + reset)
+        print(cyan + "  |" + yellow + "   ( " + magenta + "o  o" + yellow + " )   " + cyan + "|" + reset)
+        print(cyan + "  |" + yellow + "  *" + magenta + "          " + yellow + "*  " + cyan + "|" + reset)
+        print(cyan + "  |" + yellow + "     " + green + "\\____/" + yellow + "     " + cyan + "|" + reset)
+        print(cyan + "  |   " + yellow + "\\            /" + cyan + "   |" + reset)
+        print(cyan + "  |    " + yellow + "'.        .'" + cyan + "    |" + reset)
+        print(cyan + "  +----------------------+" + reset)
+
+
     elif command == "tree":
         root = path(args[0]) if args else "."
         print(root)
