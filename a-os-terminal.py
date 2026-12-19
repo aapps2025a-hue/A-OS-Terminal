@@ -1,6 +1,8 @@
 import ast
 import datetime
 import getpass
+import json
+import math
 import operator
 import os
 import random
@@ -10,14 +12,16 @@ import shutil
 import stat
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 
 
 da = "Successfully ended system"
-versi = "A-OS V4.1"
+versi = "A-OS V4.3"
 PARTITION_ROOT = os.path.abspath(os.getcwd())
 AOS_BIN = os.path.join(PARTITION_ROOT, ".aos_bin")
+AOS_AI_MEMORY = os.path.join(PARTITION_ROOT, ".aos_ai_memory.json")
 os.makedirs(AOS_BIN, exist_ok=True)
-
 os.environ["PATH"] = AOS_BIN + os.pathsep + os.environ.get("PATH", "")
 
 ACTIVE_PARTITION = "a-os"
@@ -86,6 +90,207 @@ def calculate(expression):
         raise ValueError("use numbers and +, -, *, /, //, %, or **")
 
     return evaluate(ast.parse(expression, mode="eval"))
+
+
+def load_ai_memory():
+    if os.path.isfile(AOS_AI_MEMORY):
+        try:
+            with open(AOS_AI_MEMORY, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {"facts": {}, "learned": {}}
+
+
+def save_ai_memory(mem):
+    try:
+        with open(AOS_AI_MEMORY, "w", encoding="utf-8") as f:
+            json.dump(mem, f, indent=2)
+    except OSError:
+        pass
+
+
+def ask_ollama(prompt):
+    """If local Ollama is running on the computer, ask its lightweight model."""
+    url = "http://127.0.0.1:11434/api/generate"
+    for model in ("llama3.2", "llama3.2:1b", "gemma2:2b", "phi3", "mistral", "tinyllama"):
+        payload = json.dumps({
+            "model": model,
+            "prompt": "You are A-OS AI, a concise, helpful terminal assistant inside A-OS. Keep answers short.\nUser: " + prompt,
+            "stream": False
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if data.get("response"):
+                    return data["response"].strip()
+        except Exception:
+            continue
+    return None
+
+
+class MiniAOSAI:
+    """Ultra-lightweight zero-dependency built-in conversational AI with TF-IDF matching & memory."""
+
+    def __init__(self):
+        self.memory = load_ai_memory()
+        self.knowledge = [
+            (["hello", "hi", "hey", "greetings", "yo", "sup"],
+             "Hello {}! I'm A-OS AI. Ask me anything, teach me facts, or ask for A-OS help."),
+            (["how are you", "how is it going", "how do you feel"],
+             "Running smoothly at 100% CPU efficiency! How can I help you today?"),
+            (["who are you", "what are you", "your name"],
+             "I am A-OS AI, a lightweight built-in assistant running right inside {}."),
+            (["time", "clock", "what time"],
+             "The current time is {}."),
+            (["date", "today", "what day", "year"],
+             "Today is {}."),
+            (["create command", "new command", "mkcmd", "make command"],
+             "To make a new command, type: mkcmd hello print(\"Hi!\") — then type 'hello' to run it!"),
+            (["python", "code", "script", "program", "edit", "pyrun"],
+             "Use 'new app.py' or 'pyrun' to write Python code. Commands inside the editor: :run, :save, :quit."),
+            (["files", "folder", "list", "directory", "tree", "branch"],
+             "Use 'ls' to list files, 'tree' for a folder map, or 'branch' to interactively edit/delete files."),
+            (["user", "users", "account", "switch user"],
+             "Use 'user list', 'user add NAME', or 'su NAME' to manage A-OS users."),
+            (["partition", "partitions"],
+             "Use 'partition add NAME' and 'partition switch NAME' to switch isolated workspaces."),
+            (["game", "play", "snake", "bored"],
+             "Type 'snake' to play the built-in Snake game!"),
+            (["joke", "funny", "laugh"],
+             "Why do programmers prefer dark mode? Because light attracts bugs!"),
+            (["weather", "temperature", "rain"],
+             "I'm an offline lightweight AI so I can't check live satellites, but look out the window—or type 'date' to check the clock!"),
+            (["bye", "goodbye", "see ya", "exit"],
+             "Catch you later! Type 'exit' if you want to shut down A-OS."),
+        ]
+
+    def _tokens(self, text):
+        return re.findall(r"[a-z0-9]+", text.lower())
+
+    def _similarity(self, query_tokens, doc_tokens):
+        if not query_tokens or not doc_tokens:
+            return 0.0
+        q_set = set(query_tokens)
+        d_set = set(doc_tokens)
+        overlap = len(q_set & d_set)
+        return overlap / math.sqrt(len(q_set) * len(d_set))
+
+    def reply(self, user_input):
+        text = user_input.strip()
+        if not text:
+            return "Say something! Type 'ai' alone to enter chat mode, or 'ai <your message>'."
+
+        low = text.lower()
+
+        # 1. Check if local Ollama AI server is running for full LLM responses
+        ollama_ans = ask_ollama(text)
+        if ollama_ans:
+            return ollama_ans
+
+        # 2. Teach command: "teach question => answer" or "remember key is value"
+        if "=>" in text:
+            q_part, a_part = text.split("=>", 1)
+            q_clean = q_part.replace("teach", "", 1).strip().lower()
+            a_clean = a_part.strip()
+            if q_clean and a_clean:
+                self.memory["learned"][q_clean] = a_clean
+                save_ai_memory(self.memory)
+                return "Got it! I learned how to answer '{}'.".format(q_clean)
+
+        remember_match = re.match(r"^(?:remember that |remember |my )(.+?)\s+(?:is|are)\s+(.+)$", low)
+        if remember_match:
+            key = remember_match.group(1).strip()
+            val = text[remember_match.start(2):].strip().rstrip(".")
+            self.memory["facts"][key] = val
+            save_ai_memory(self.memory)
+            return "Remembered: your {} is {}.".format(key, val)
+
+        recall_match = re.match(r"^what(?:'s| is| are) my (.+?)[\?]?$", low)
+        if recall_match:
+            key = recall_match.group(1).strip()
+            if key in self.memory["facts"]:
+                return "Your {} is {}.".format(key, self.memory["facts"][key])
+            return "You haven't told me your {} yet. Say 'my {} is ...' to teach me!".format(key, key)
+
+        # 3. Direct math evaluation inside chat
+        math_candidate = re.sub(r"^(what is|calculate|calc|solve)\s+", "", low).rstrip("? ")
+        if re.match(r"^[0-9\s\+\-\*\/\%\(\)\.]+$", math_candidate) and any(c.isdigit() for c in math_candidate):
+            try:
+                ans = calculate(math_candidate)
+                return "{} = {}".format(math_candidate, ans)
+            except Exception:
+                pass
+
+        # 4. Check user-taught Q&A
+        q_tokens = self._tokens(low)
+        best_learned = None
+        best_score = 0.35
+        for q_saved, a_saved in self.memory["learned"].items():
+            score = self._similarity(q_tokens, self._tokens(q_saved))
+            if score > best_score:
+                best_score = score
+                best_learned = a_saved
+        if best_learned:
+            return best_learned
+
+        # 5. Match built-in knowledge base
+        best_reply = None
+        best_kb_score = 0.25
+        for triggers, template in self.knowledge:
+            for trig in triggers:
+                if trig in low:
+                    score = 1.0
+                else:
+                    score = self._similarity(q_tokens, self._tokens(trig))
+                if score > best_kb_score:
+                    best_kb_score = score
+                    best_reply = template
+
+        if best_reply:
+            now = datetime.datetime.now()
+            if "{}" in best_reply:
+                if "time" in best_reply:
+                    return best_reply.format(now.strftime("%H:%M:%S"))
+                if "Today" in best_reply:
+                    return best_reply.format(now.strftime("%A, %B %d, %Y"))
+                if "A-OS" in best_reply:
+                    return best_reply.format(versi)
+                return best_reply.format(ACTIVE_USER)
+            return best_reply
+
+        # 6. Conversational fallback
+        fallbacks = [
+            "Interesting! I'm a lightweight offline AI, so I'm still learning. Teach me with: teach {} => <your answer>",
+            "I'm not sure about '{}' yet! You can teach me by typing: teach {} => <answer>",
+            "Hmm, good question! Try asking about A-OS commands, math (e.g. 'what is 24 * 7'), or teach me with '=>'.",
+        ]
+        return random.choice(fallbacks).format(low, low)
+
+
+AOS_AI = MiniAOSAI()
+
+
+def chat_ai(initial_prompt=None):
+    if initial_prompt:
+        print("A-OS AI: {}".format(AOS_AI.reply(initial_prompt)))
+        return
+
+    print("A-OS AI Chat (type 'bye' or 'quit' to return to terminal)")
+    print("Tip: Teach me anytime with 'my favorite color is blue' or 'teach who made you => Jose'")
+    while True:
+        try:
+            msg = input("you > ").strip()
+        except EOFError:
+            print()
+            break
+        if not msg:
+            continue
+        if msg.lower() in ("quit", "exit", "bye", "q"):
+            print("A-OS AI: Goodbye {}!".format(ACTIVE_USER))
+            break
+        print("A-OS AI: {}".format(AOS_AI.reply(msg)))
 
 
 def edit_python(filename=None):
@@ -200,26 +405,15 @@ def read_snake_move():
 
 
 def play_snake():
-    """Play Snake using arrow keys or W/A/S/D, or Q to quit."""
     width = 20
     height = 10
     snake = [(width // 2, height // 2), (width // 2 - 1, height // 2), (width // 2 - 2, height // 2)]
-    directions = {
-        "w": (0, -1),
-        "a": (-1, 0),
-        "s": (0, 1),
-        "d": (1, 0),
-    }
+    directions = {"w": (0, -1), "a": (-1, 0), "s": (0, 1), "d": (1, 0)}
     direction = (1, 0)
     score = 0
 
     def place_food():
-        empty = [
-            (x, y)
-            for y in range(height)
-            for x in range(width)
-            if (x, y) not in snake
-        ]
+        empty = [(x, y) for y in range(height) for x in range(width) if (x, y) not in snake]
         return random.choice(empty) if empty else None
 
     food = place_food()
@@ -273,14 +467,10 @@ def play_snake():
 
 
 def browse_branch():
-    """Browse files under the current folder and choose an action for a file."""
     while True:
         files = []
         for folder, directories, filenames in os.walk(os.getcwd()):
-            directories[:] = sorted(
-                name for name in directories
-                if not name.startswith(".")
-            )
+            directories[:] = sorted(name for name in directories if not name.startswith("."))
             for filename in sorted(filenames):
                 if filename.startswith("."):
                     continue
@@ -326,7 +516,6 @@ def browse_branch():
 
 
 def execute_custom_command(cmd_path, args):
-    """Run an executable script from .aos_bin or local path."""
     with open(cmd_path, "r", errors="replace") as f:
         first_line = f.readline().strip()
 
@@ -396,7 +585,27 @@ def run_builtin(command, args):
         shutil.move(src, dest)
         current_mode = os.stat(dest).st_mode
         os.chmod(dest, current_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        print("Installed '{}' as a command! Run it by typing: {}".format(os.path.basename(dest), os.path.basename(dest)))
+        print("Installed '{}'! Type '{}' to run it.".format(os.path.basename(dest), os.path.basename(dest)))
+    elif command == "mkcmd":
+        if not args:
+            raise ValueError("usage: mkcmd NAME [python code]")
+        name = os.path.basename(args[0])
+        dest = os.path.join(AOS_BIN, name)
+        if len(args) > 1:
+            code = " ".join(args[1:])
+            with open(dest, "w") as f:
+                f.write("#!/usr/bin/env python3\n{}\n".format(code))
+            current_mode = os.stat(dest).st_mode
+            os.chmod(dest, current_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            print("Created command '{}'! Type '{}' to run it.".format(name, name))
+        else:
+            with open(dest, "w") as f:
+                f.write("#!/usr/bin/env python3\n")
+            current_mode = os.stat(dest).st_mode
+            os.chmod(dest, current_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            edit_python(dest)
+    elif command == "ai":
+        chat_ai(" ".join(args) if args else None)
     elif command == "new":
         if not args:
             raise ValueError("usage: new FILE.py")
@@ -534,15 +743,15 @@ def run_builtin(command, args):
         print("A-OS is a simple layout on top of this terminal. This is not a linux terminal; it is a basic light-weitght a-os.")
     elif command == "help":
         print("A-OS computer commands:")
-        print("  ls, cd, pwd, mkdir, new, touch, cat, cp, mv, rm, chmod, install, tree, branch")
-        print("  pyrun [file.py], edit [file.py], programs, computer, calc, date")
+        print("  ai [message], ls, cd, pwd, mkdir, new, touch, cat, cp, mv, rm")
+        print("  chmod, install, mkcmd, tree, branch, pyrun [file.py], edit [file.py]")
+        print("  programs, computer, calc, date, snake, echo, clear, refresh, help, exit")
         print("  user [list], user add NAME, user switch NAME, su NAME, whoami")
         print("  partition add NAME, partition switch NAME (default: a-os)")
-        print("  snake, echo, clear, refresh, help, exit")
-        print("Use quotes around file names or text that contains spaces.")
     elif command == "programs":
         custom_cmds = sorted(os.listdir(AOS_BIN))
         print("Installed programs:")
+        print("  ai            - talk to A-OS built-in lightweight AI")
         print("  pyrun / edit  - write and run Python programs")
         print("  calc          - calculate a math expression")
         print("  tree          - explore folders")
@@ -560,7 +769,7 @@ def run_builtin(command, args):
         print("Folder: {}".format(os.getcwd()))
         print("User: {}".format(ACTIVE_USER))
         print("Partition: {}".format(ACTIVE_PARTITION))
-        print("Programs: pyrun, calc, tree, date, branch")
+        print("Programs: ai, pyrun, calc, tree, date, branch, snake")
     elif command == "tree":
         root = path(args[0]) if args else "."
         print(root)
@@ -579,21 +788,15 @@ def run_builtin(command, args):
     elif command == "exit":
         print(da)
         return False
-    else:
-        custom_path = os.path.join(AOS_BIN, command)
-        if os.path.isfile(custom_path):
-            execute_custom_command(custom_path, args)
-            return True
-        return None
-    return True
+
 
 
 def main():
-    print("Welcome to A-OS!")
-    print(versi)
-    print("TERMINAL ==================")
-    print("Say 'help' for help or 'programs' to see the programs.")
 
+    print("Welcome to A-OS terminal!")
+    print(versi)
+    print("Say 'help' for help, 'programs' to see programs.")
+    print("you are logged in as {}".format(ACTIVE_USER))
     while True:
         try:
             prompt_name = ACTIVE_USER if ACTIVE_PARTITION == "a-os" else ACTIVE_PARTITION
@@ -604,6 +807,15 @@ def main():
             continue
         args = []
         try:
+            stripped = line.strip()
+            if stripped.startswith("mkcmd "):
+                parts = stripped.split(None, 2)
+                run_builtin("mkcmd", parts[1:])
+                continue
+            if stripped == "ai" or stripped.startswith("ai "):
+                prompt = stripped[2:].strip()
+                chat_ai(prompt if prompt else None)
+                continue
             args = shlex.split(line)
             if not args:
                 continue
