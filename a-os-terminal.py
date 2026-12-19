@@ -677,7 +677,7 @@ def run_builtin(command, args):
         print(" ".join(args))
     elif command == "whoami":
         print(ACTIVE_USER)
-    elif command in ("user", "su"):
+    elif command in ("user", "users", "su"):
         if command == "su":
             if len(args) != 1:
                 raise ValueError("usage: su NAME")
@@ -746,7 +746,7 @@ def run_builtin(command, args):
         print("  ai [message], ls, cd, pwd, mkdir, new, touch, cat, cp, mv, rm")
         print("  chmod, install, mkcmd, tree, branch, pyrun [file.py], edit [file.py]")
         print("  programs, computer, calc, date, snake, echo, clear, refresh, help, exit")
-        print("  user [list], user add NAME, user switch NAME, su NAME, whoami")
+        print("  user/users [list], user add NAME, user switch NAME, su NAME, whoami")
         print("  partition add NAME, partition switch NAME (default: a-os)")
     elif command == "programs":
         custom_cmds = sorted(os.listdir(AOS_BIN))
